@@ -7,6 +7,7 @@ It is not yet integrated with the printer heater controller.
 from __future__ import annotations
 
 import math
+import threading
 
 
 def sensor_allows_heating(
@@ -76,22 +77,29 @@ def sensor_reading_fresh(
 
 
 class ThermalFaultLatch:
-    """Maintain a latched thermal fault for offline evaluation."""
+    """Maintain a thread-safe latched thermal fault."""
 
     def __init__(self):
+        self._lock = threading.Lock()
         self._reason = None
 
     @property
     def latched(self) -> bool:
         """Return whether a thermal fault has been latched."""
-        return self._reason is not None
+        with self._lock:
+            return self._reason is not None
 
     @property
     def reason(self) -> str | None:
         """Return the original thermal fault reason."""
-        return self._reason
+        with self._lock:
+            return self._reason
 
-    def trip(self, reason: str) -> None:
+    def trip(self, reason: object) -> None:
         """Latch a thermal fault and preserve its first reason."""
-        if not self.latched:
-            self._reason = reason
+        if not isinstance(reason, str) or not reason.strip():
+            reason = "Unknown thermal fault"
+
+        with self._lock:
+            if self._reason is None:
+                self._reason = reason
