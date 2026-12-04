@@ -4,6 +4,8 @@ This module is intended for offline development and testing.
 It is not yet integrated with the printer heater controller.
 """
 
+from __future__ import annotations
+
 import math
 
 
@@ -29,3 +31,45 @@ def sensor_allows_heating(
         return False
 
     return True
+
+
+def sensor_temperature_valid(
+    temperature: float,
+    min_temp: float,
+    max_temp: float,
+) -> bool:
+    """Check whether a temperature is within valid limits."""
+
+    if not all(
+        math.isfinite(value) for value in (temperature, min_temp, max_temp)
+    ):
+        return False
+
+    if min_temp >= max_temp:
+        return False
+
+    return min_temp <= temperature <= max_temp
+
+
+def sensor_reading_fresh(
+    *,
+    sample_time: float | None,
+    current_time: float,
+    max_age: float,
+) -> bool:
+    """Check whether a sensor reading is recent enough."""
+
+    if sample_time is None:
+        return False
+
+    if not all(
+        math.isfinite(value) for value in (sample_time, current_time, max_age)
+    ):
+        return False
+
+    if max_age <= 0.0:
+        return False
+
+    age = current_time - sample_time
+
+    return 0.0 <= age <= max_age
