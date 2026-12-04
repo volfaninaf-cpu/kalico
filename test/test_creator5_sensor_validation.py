@@ -82,3 +82,76 @@ def test_invalid_sensor_timestamp(timestamp):
         current_time=100.0,
         max_age=MAX_AGE,
     )
+
+
+@pytest.mark.parametrize(
+    "min_temp,max_temp",
+    [
+        (350.0, 0.0),
+        (25.0, 25.0),
+        (float("nan"), 350.0),
+        (0.0, float("nan")),
+        (float("-inf"), 350.0),
+        (0.0, float("inf")),
+    ],
+)
+def test_invalid_temperature_limits(min_temp, max_temp):
+    assert not sensor_temperature_valid(25.0, min_temp, max_temp)
+
+
+@pytest.mark.parametrize(
+    "max_age",
+    [
+        0.0,
+        -1.0,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
+def test_invalid_freshness_limits(max_age):
+    assert not sensor_reading_fresh(
+        sample_time=100.0,
+        current_time=100.3,
+        max_age=max_age,
+    )
+
+
+@pytest.mark.parametrize(
+    "current_time",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
+def test_invalid_current_timestamp(current_time):
+    assert not sensor_reading_fresh(
+        sample_time=100.0,
+        current_time=current_time,
+        max_age=1.0,
+    )
+
+
+def test_temperature_just_below_minimum():
+    assert not sensor_temperature_valid(-0.001, 0.0, 350.0)
+
+
+def test_temperature_just_above_maximum():
+    assert not sensor_temperature_valid(350.001, 0.0, 350.0)
+
+
+def test_reading_just_inside_freshness_limit():
+    assert sensor_reading_fresh(
+        sample_time=100.0,
+        current_time=100.999,
+        max_age=1.0,
+    )
+
+
+def test_reading_just_outside_freshness_limit():
+    assert not sensor_reading_fresh(
+        sample_time=100.0,
+        current_time=101.001,
+        max_age=1.0,
+    )
