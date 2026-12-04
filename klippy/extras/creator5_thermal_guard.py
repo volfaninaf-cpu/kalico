@@ -184,3 +184,41 @@ class ThermalGuard:
                 sensor_fresh=fresh,
                 fault_latched=self._latch.latched,
             )
+
+    def authorize_target(
+        self,
+        *,
+        target_temp: float,
+        temperature: float,
+        sample_time: float | None,
+        current_time: float,
+        heating_active: bool,
+    ) -> bool:
+        """Evaluate an experimental heater target request."""
+
+        # A request to turn off a heater is always permitted.
+        # This does not clear an existing latched fault.
+        if target_temp == 0.0:
+            return True
+
+        sensor_allowed = self.evaluate(
+            temperature=temperature,
+            sample_time=sample_time,
+            current_time=current_time,
+            heating_active=heating_active,
+        )
+
+        if not math.isfinite(target_temp):
+            return False
+
+        if target_temp < 0.0:
+            return False
+
+        if not sensor_temperature_valid(
+            target_temp,
+            self._min_temp,
+            self._max_temp,
+        ):
+            return False
+
+        return sensor_allowed

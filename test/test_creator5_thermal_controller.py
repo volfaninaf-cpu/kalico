@@ -305,3 +305,117 @@ def test_guard_accepts_valid_configuration():
 
     assert not guard.fault_latched
     assert guard.fault_reason is None
+
+
+@pytest.mark.parametrize(
+    "temperature,sample_time",
+    [
+        (25.0, 100.0),
+        (-109.28, 100.0),
+        (220.0, 90.0),
+        (25.0, None),
+        (float("nan"), 100.0),
+        (float("inf"), 100.0),
+    ],
+)
+def test_heater_off_request_always_permitted(temperature, sample_time):
+    guard = make_guard()
+
+    assert guard.authorize_target(
+        target_temp=0.0,
+        temperature=temperature,
+        sample_time=sample_time,
+        current_time=100.3,
+        heating_active=False,
+    )
+
+
+def test_heater_off_permitted_after_latched_fault():
+    guard = make_guard()
+
+    guard.evaluate(
+        temperature=-109.28,
+        sample_time=100.0,
+        current_time=100.3,
+        heating_active=True,
+    )
+
+    assert guard.fault_latched
+
+    assert guard.authorize_target(
+        target_temp=0.0,
+        temperature=-109.28,
+        sample_time=100.0,
+        current_time=100.3,
+        heating_active=True,
+    )
+
+    assert guard.fault_latched
+    assert guard.fault_reason == "Invalid sensor temperature"
+
+
+def test_positive_target_with_healthy_sensor():
+    guard = make_guard()
+
+    assert guard.authorize_target(
+        target_temp=220.0,
+        temperature=25.0,
+        sample_time=100.0,
+        current_time=100.3,
+        heating_active=False,
+    )
+
+
+def test_positive_target_with_disconnected_sensor():
+    guard = make_guard()
+
+    assert not guard.authorize_target(
+        target_temp=220.0,
+        temperature=-109.28,
+        sample_time=100.0,
+        current_time=100.3,
+        heating_active=False,
+    )
+
+
+def test_positive_target_after_latched_fault():
+    guard = make_guard()
+
+    guard.evaluate(
+        temperature=-109.28,
+        sample_time=100.0,
+        current_time=100.3,
+        heating_active=True,
+    )
+
+    assert not guard.authorize_target(
+        target_temp=220.0,
+        temperature=25.0,
+        sample_time=101.0,
+        current_time=101.3,
+        heating_active=False,
+    )
+
+    assert guard.fault_latched
+
+
+@pytest.mark.parametrize(
+    "target_temp",
+    [
+        -1.0,
+        351.0,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
+def test_invalid_heater_target_denied(target_temp):
+    guard = make_guard()
+
+    assert not guard.authorize_target(
+        target_temp=target_temp,
+        temperature=25.0,
+        sample_time=100.0,
+        current_time=100.3,
+        heating_active=False,
+    )
