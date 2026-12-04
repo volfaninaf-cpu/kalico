@@ -73,3 +73,25 @@ def sensor_reading_fresh(
     age = current_time - sample_time
 
     return 0.0 <= age <= max_age
+
+
+class ThermalFaultLatch:
+    """Maintain a latched thermal fault for offline evaluation."""
+
+    def __init__(self):
+        self._reason = None
+
+    @property
+    def latched(self) -> bool:
+        """Return whether a thermal fault has been latched."""
+        return self._reason is not None
+
+    @property
+    def reason(self) -> str | None:
+        """Return the original thermal fault reason."""
+        return self._reason
+
+    def trip(self, reason: str) -> None:
+        """Latch a thermal fault and preserve its first reason."""
+        if not self.latched:
+            self._reason = reason
