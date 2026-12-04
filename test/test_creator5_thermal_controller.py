@@ -152,3 +152,104 @@ def test_independent_guard_instances():
 
     assert nozzle.fault_latched
     assert not bed.fault_latched
+
+
+def test_concurrent_healthy_evaluations():
+    from concurrent.futures import ThreadPoolExecutor
+
+    guard = make_guard()
+
+    def evaluate(_):
+        return guard.evaluate(
+            temperature=25.0,
+            sample_time=100.0,
+            current_time=100.3,
+            heating_active=True,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(evaluate, range(32)))
+
+    assert all(results)
+    assert not guard.fault_latched
+
+
+def test_concurrent_invalid_evaluations():
+    from concurrent.futures import ThreadPoolExecutor
+
+    guard = make_guard()
+
+    def evaluate(_):
+        return guard.evaluate(
+            temperature=-109.28,
+            sample_time=100.0,
+            current_time=100.3,
+            heating_active=True,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(evaluate, range(32)))
+
+    assert not any(results)
+    assert guard.fault_latched
+    assert guard.fault_reason == "Invalid sensor temperature"
+
+
+def test_concurrent_evaluations_after_latched_fault():
+    from concurrent.futures import ThreadPoolExecutor
+
+    guard = make_guard()
+
+    guard.evaluate(
+        temperature=-109.28,
+        sample_time=100.0,
+        current_time=100.3,
+        heating_active=True,
+    )
+
+    def evaluate(_):
+        return guard.evaluate(
+            temperature=25.0,
+            sample_time=101.0,
+            current_time=101.3,
+            heating_active=False,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(evaluate, range(32)))
+
+    assert not any(results)
+    assert guard.fault_latched
+    assert guard.fault_reason == "Invalid sensor temperature"
+
+
+def test_concurrent_mixed_sensor_evaluations():
+    from concurrent.futures import ThreadPoolExecutor
+
+    guard = make_guard()
+    temperatures = [25.0, -109.28] * 16
+
+    def evaluate(temperature):
+        return guard.evaluate(
+            temperature=temperature,
+            sample_time=100.0,
+            current_time=100.3,
+            heating_active=True,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(evaluate, temperatures))
+
+    for temperature, result in zip(temperatures, results):
+        if temperature == -109.28:
+            assert not result
+
+    assert guard.fault_latched
+    assert guard.fault_reason == "Invalid sensor temperature"
+
+    assert not guard.evaluate(
+        temperature=25.0,
+        sample_time=101.0,
+        current_time=101.3,
+        heating_active=False,
+    )
