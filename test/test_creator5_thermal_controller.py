@@ -1,5 +1,7 @@
 """Offline tests for the consolidated Creator 5 thermal guard."""
 
+import pytest
+
 from klippy.extras.creator5_thermal_guard import ThermalGuard
 
 
@@ -253,3 +255,53 @@ def test_concurrent_mixed_sensor_evaluations():
         current_time=101.3,
         heating_active=False,
     )
+
+
+@pytest.mark.parametrize(
+    "min_temp,max_temp",
+    [
+        (350.0, 0.0),
+        (25.0, 25.0),
+        (float("nan"), 350.0),
+        (0.0, float("nan")),
+        (float("-inf"), 350.0),
+        (0.0, float("inf")),
+    ],
+)
+def test_guard_rejects_invalid_temperature_limits(min_temp, max_temp):
+    with pytest.raises(ValueError):
+        ThermalGuard(
+            min_temp=min_temp,
+            max_temp=max_temp,
+            max_age=1.0,
+        )
+
+
+@pytest.mark.parametrize(
+    "max_age",
+    [
+        0.0,
+        -1.0,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
+def test_guard_rejects_invalid_freshness_limit(max_age):
+    with pytest.raises(ValueError):
+        ThermalGuard(
+            min_temp=0.0,
+            max_temp=350.0,
+            max_age=max_age,
+        )
+
+
+def test_guard_accepts_valid_configuration():
+    guard = ThermalGuard(
+        min_temp=0.0,
+        max_temp=350.0,
+        max_age=1.0,
+    )
+
+    assert not guard.fault_latched
+    assert guard.fault_reason is None

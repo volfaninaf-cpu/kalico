@@ -119,6 +119,20 @@ class ThermalGuard:
         max_temp: float,
         max_age: float,
     ):
+        if not math.isfinite(min_temp):
+            raise ValueError("Minimum temperature must be finite")
+
+        if not math.isfinite(max_temp):
+            raise ValueError("Maximum temperature must be finite")
+
+        if min_temp >= max_temp:
+            raise ValueError(
+                "Minimum temperature must be below maximum temperature"
+            )
+
+        if not math.isfinite(max_age) or max_age <= 0.0:
+            raise ValueError("Maximum sensor age must be finite and positive")
+
         self._min_temp = min_temp
         self._max_temp = max_temp
         self._max_age = max_age
