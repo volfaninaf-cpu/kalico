@@ -103,3 +103,70 @@ class ThermalFaultLatch:
         with self._lock:
             if self._reason is None:
                 self._reason = reason
+
+
+class ThermalGuard:
+    """Consolidate experimental thermal protection decisions.
+
+    This component is intended for offline testing.
+    It does not directly control heater power or initiate shutdown.
+    """
+
+    def __init__(
+        self,
+        *,
+        min_temp: float,
+        max_temp: float,
+        max_age: float,
+    ):
+        self._min_temp = min_temp
+        self._max_temp = max_temp
+        self._max_age = max_age
+        self._latch = ThermalFaultLatch()
+        self._lock = threading.Lock()
+
+    @property
+    def fault_latched(self) -> bool:
+        """Return the current latched fault state."""
+        return self._latch.latched
+
+    @property
+    def fault_reason(self) -> str | None:
+        """Return the original thermal fault reason."""
+        return self._latch.reason
+
+    def evaluate(
+        self,
+        *,
+        temperature: float,
+        sample_time: float | None,
+        current_time: float,
+        heating_active: bool,
+    ) -> bool:
+        """Evaluate whether sensor conditions permit heating."""
+
+        with self._lock:
+            valid = sensor_temperature_valid(
+                temperature,
+                self._min_temp,
+                self._max_temp,
+            )
+
+            fresh = sensor_reading_fresh(
+                sample_time=sample_time,
+                current_time=current_time,
+                max_age=self._max_age,
+            )
+
+            if heating_active:
+                if not valid:
+                    self._latch.trip("Invalid sensor temperature")
+                elif not fresh:
+                    self._latch.trip("Stale sensor reading")
+
+            return sensor_allows_heating(
+                temperature=temperature,
+                sensor_valid=valid,
+                sensor_fresh=fresh,
+                fault_latched=self._latch.latched,
+            )

@@ -1,0 +1,154 @@
+"""Offline tests for the consolidated Creator 5 thermal guard."""
+
+from klippy.extras.creator5_thermal_guard import ThermalGuard
+
+
+def make_guard():
+    # Illustrative limits for offline testing only.
+    return ThermalGuard(
+        min_temp=0.0,
+        max_temp=350.0,
+        max_age=1.0,
+    )
+
+
+def test_initial_guard_state():
+    guard = make_guard()
+
+    assert not guard.fault_latched
+    assert guard.fault_reason is None
+
+
+def test_healthy_sensor_authorizes_heating():
+    guard = make_guard()
+
+    assert guard.evaluate(
+        temperature=25.0,
+        sample_time=100.0,
+        current_time=100.3,
+        heating_active=False,
+    )
+
+    assert not guard.fault_latched
+
+
+def test_disconnected_idle_sensor_blocks_heating():
+    guard = make_guard()
+
+    assert not guard.evaluate(
+        temperature=-109.28,
+        sample_time=100.0,
+        current_time=100.3,
+        heating_active=False,
+    )
+
+    assert not guard.fault_latched
+
+
+def test_sensor_failure_during_heating_latches():
+    guard = make_guard()
+
+    assert not guard.evaluate(
+        temperature=-109.28,
+        sample_time=100.0,
+        current_time=100.3,
+        heating_active=True,
+    )
+
+    assert guard.fault_latched
+    assert guard.fault_reason == "Invalid sensor temperature"
+
+
+def test_stale_sensor_during_heating_latches():
+    guard = make_guard()
+
+    assert not guard.evaluate(
+        temperature=220.0,
+        sample_time=100.0,
+        current_time=105.0,
+        heating_active=True,
+    )
+
+    assert guard.fault_latched
+    assert guard.fault_reason == "Stale sensor reading"
+
+
+def test_reconnection_after_fault_blocks_heating():
+    guard = make_guard()
+
+    guard.evaluate(
+        temperature=-109.28,
+        sample_time=100.0,
+        current_time=100.3,
+        heating_active=True,
+    )
+
+    assert not guard.evaluate(
+        temperature=25.0,
+        sample_time=101.0,
+        current_time=101.3,
+        heating_active=False,
+    )
+
+    assert guard.fault_latched
+
+
+def test_idle_sensor_reconnection_allows_heating():
+    guard = make_guard()
+
+    assert not guard.evaluate(
+        temperature=-109.28,
+        sample_time=100.0,
+        current_time=100.3,
+        heating_active=False,
+    )
+
+    assert guard.evaluate(
+        temperature=25.0,
+        sample_time=101.0,
+        current_time=101.3,
+        heating_active=False,
+    )
+
+    assert not guard.fault_latched
+
+
+def test_missing_sample_during_heating_latches():
+    guard = make_guard()
+
+    assert not guard.evaluate(
+        temperature=220.0,
+        sample_time=None,
+        current_time=100.0,
+        heating_active=True,
+    )
+
+    assert guard.fault_latched
+
+
+def test_nonfinite_temperature_during_heating_latches():
+    guard = make_guard()
+
+    assert not guard.evaluate(
+        temperature=float("nan"),
+        sample_time=100.0,
+        current_time=100.3,
+        heating_active=True,
+    )
+
+    assert guard.fault_latched
+
+
+def test_independent_guard_instances():
+    nozzle = make_guard()
+    bed = make_guard()
+
+    nozzle.evaluate(
+        temperature=-109.28,
+        sample_time=100.0,
+        current_time=100.3,
+        heating_active=True,
+    )
+
+    assert nozzle.fault_latched
+    assert not bed.fault_latched
