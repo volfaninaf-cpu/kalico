@@ -284,3 +284,99 @@ def test_duplicate_timestamp_does_not_refresh_reading():
 
     assert monitor.fault_latched
     assert monitor.fault_reason == "Stale sensor reading"
+
+
+def test_future_timestamp_blocks_authorization():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=999999.0,
+    )
+
+    assert not monitor.check(
+        current_time=100.3,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched
+
+
+def test_future_timestamp_during_heating_latches():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=999999.0,
+    )
+
+    assert not monitor.check(
+        current_time=100.3,
+        heating_active=True,
+    )
+
+    assert monitor.fault_latched
+    assert monitor.fault_reason == "Stale sensor reading"
+
+
+def test_valid_reading_recovers_after_future_timestamp():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=999999.0,
+    )
+
+    assert not monitor.check(
+        current_time=100.3,
+        heating_active=False,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.6,
+    )
+
+    assert monitor.check(
+        current_time=100.9,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched
+
+
+def test_future_timestamp_fault_remains_latched():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=999999.0,
+    )
+
+    assert not monitor.check(
+        current_time=100.3,
+        heating_active=True,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.6,
+    )
+
+    assert not monitor.check(
+        current_time=100.9,
+        heating_active=False,
+    )
+
+    assert monitor.fault_latched
+    assert monitor.fault_reason == "Stale sensor reading"

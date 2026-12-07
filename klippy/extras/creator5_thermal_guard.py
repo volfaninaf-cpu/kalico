@@ -237,6 +237,7 @@ class ThermalSensorMonitor:
         self._temperature = float("nan")
         self._sample_time = None
         self._last_valid_timestamp = None
+        self._last_confirmed_timestamp = None
 
     @property
     def fault_latched(self) -> bool:
@@ -257,20 +258,15 @@ class ThermalSensorMonitor:
         """Retain the latest sensor reading."""
 
         with self._lock:
-            # Malformed timestamps invalidate the current reading
-            # without corrupting the last finite timestamp.
             if not math.isfinite(sample_time):
                 self._temperature = temperature
                 self._sample_time = None
                 return
 
             if self._last_valid_timestamp is not None:
-                # Ignore older samples.
                 if sample_time < self._last_valid_timestamp:
                     return
 
-                # Duplicate timestamps must not replace a
-                # previous reading or extend its freshness.
                 if sample_time == self._last_valid_timestamp:
                     if temperature != self._temperature:
                         self._temperature = float("nan")
@@ -289,6 +285,17 @@ class ThermalSensorMonitor:
         """Evaluate the retained reading independently."""
 
         with self._lock:
+            if self._last_valid_timestamp is not None and math.isfinite(
+                current_time
+            ):
+                if self._last_valid_timestamp > current_time:
+                    # Invalidate future timestamps and restore
+                    # the last confirmed chronological reference.
+                    self._sample_time = None
+                    self._last_valid_timestamp = self._last_confirmed_timestamp
+                elif self._sample_time is not None:
+                    self._last_confirmed_timestamp = self._sample_time
+
             return self._guard.evaluate(
                 temperature=self._temperature,
                 sample_time=self._sample_time,
