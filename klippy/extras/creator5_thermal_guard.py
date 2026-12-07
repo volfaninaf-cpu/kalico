@@ -254,6 +254,7 @@ class ThermalSensorMonitor:
         *,
         temperature: float,
         sample_time: float,
+        received_time: float | None = None,
     ) -> None:
         """Retain the latest sensor reading."""
 
@@ -262,6 +263,17 @@ class ThermalSensorMonitor:
                 self._temperature = temperature
                 self._sample_time = None
                 return
+
+            # Validate the timestamp against the receipt clock
+            # before modifying chronological history.
+            if received_time is not None:
+                if (
+                    not math.isfinite(received_time)
+                    or sample_time > received_time
+                ):
+                    self._temperature = temperature
+                    self._sample_time = None
+                    return
 
             if self._last_valid_timestamp is not None:
                 if sample_time < self._last_valid_timestamp:
@@ -276,6 +288,9 @@ class ThermalSensorMonitor:
             self._sample_time = sample_time
             self._last_valid_timestamp = sample_time
 
+            if received_time is not None:
+                self._last_confirmed_timestamp = sample_time
+
     def check(
         self,
         *,
@@ -289,8 +304,6 @@ class ThermalSensorMonitor:
                 current_time
             ):
                 if self._last_valid_timestamp > current_time:
-                    # Invalidate future timestamps and restore
-                    # the last confirmed chronological reference.
                     self._sample_time = None
                     self._last_valid_timestamp = self._last_confirmed_timestamp
                 elif self._sample_time is not None:

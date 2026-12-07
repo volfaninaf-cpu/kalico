@@ -380,3 +380,140 @@ def test_future_timestamp_fault_remains_latched():
 
     assert monitor.fault_latched
     assert monitor.fault_reason == "Stale sensor reading"
+
+
+def test_valid_timestamp_at_receipt():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.3,
+        heating_active=False,
+    )
+
+
+def test_future_timestamp_at_receipt_blocks_heating():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=101.0,
+        received_time=100.0,
+    )
+
+    assert not monitor.check(
+        current_time=100.3,
+        heating_active=False,
+    )
+
+
+def test_future_timestamp_cannot_become_valid_with_time():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=101.0,
+        received_time=100.0,
+    )
+
+    assert not monitor.check(
+        current_time=101.3,
+        heating_active=False,
+    )
+
+
+def test_future_timestamp_does_not_corrupt_history():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=999999.0,
+        received_time=100.3,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.6,
+        received_time=100.7,
+    )
+
+    assert monitor.check(
+        current_time=100.9,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched
+
+
+@pytest.mark.parametrize(
+    "received_time",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
+def test_nonfinite_receipt_timestamp_blocks_heating(
+    received_time,
+):
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+        received_time=received_time,
+    )
+
+    assert not monitor.check(
+        current_time=100.3,
+        heating_active=False,
+    )
+
+
+def test_invalid_receipt_preserves_timestamp_history():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=999999.0,
+        received_time=float("nan"),
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=99.9,
+        received_time=100.3,
+    )
+
+    assert not monitor.check(
+        current_time=100.4,
+        heating_active=False,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.6,
+        received_time=100.7,
+    )
+
+    assert monitor.check(
+        current_time=100.9,
+        heating_active=False,
+    )
