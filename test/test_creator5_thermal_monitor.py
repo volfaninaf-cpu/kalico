@@ -721,3 +721,219 @@ def test_equal_reference_timestamps_are_permitted():
     )
 
     assert not monitor.fault_latched
+
+
+def test_clock_catchup_does_not_restore_invalidated_reading():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.6,
+        heating_active=False,
+    )
+
+    assert not monitor.check(
+        current_time=100.3,
+        heating_active=False,
+    )
+
+    assert not monitor.check(
+        current_time=100.7,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched
+
+
+def test_fresh_sample_restores_idle_clock_recovery():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.6,
+        heating_active=False,
+    )
+
+    assert not monitor.check(
+        current_time=100.3,
+        heating_active=False,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.7,
+        received_time=100.8,
+    )
+
+    assert monitor.check(
+        current_time=100.9,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched
+
+
+def test_clock_recovery_does_not_clear_latched_fault():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.6,
+        heating_active=True,
+    )
+
+    assert not monitor.check(
+        current_time=100.3,
+        heating_active=True,
+    )
+
+    assert monitor.fault_latched
+    original_reason = monitor.fault_reason
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.7,
+        received_time=100.8,
+    )
+
+    assert not monitor.check(
+        current_time=100.9,
+        heating_active=False,
+    )
+
+    assert monitor.fault_latched
+    assert monitor.fault_reason == original_reason
+
+
+def test_repeated_rollback_preserves_reference_history():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.8,
+        heating_active=False,
+    )
+
+    assert not monitor.check(
+        current_time=100.2,
+        heating_active=False,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.3,
+        received_time=100.4,
+    )
+
+    assert not monitor.check(
+        current_time=100.5,
+        heating_active=False,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.9,
+        received_time=101.0,
+    )
+
+    assert monitor.check(
+        current_time=101.1,
+        heating_active=False,
+    )
+
+
+@pytest.mark.parametrize(
+    "current_time",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
+def test_nonfinite_check_preserves_reference_history(
+    current_time,
+):
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.6,
+        heating_active=False,
+    )
+
+    assert not monitor.check(
+        current_time=current_time,
+        heating_active=False,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.3,
+        received_time=100.4,
+    )
+
+    assert not monitor.check(
+        current_time=100.5,
+        heating_active=False,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.7,
+        received_time=100.8,
+    )
+
+    assert monitor.check(
+        current_time=100.9,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched
+
+
+def test_large_forward_clock_jump_invalidates_stale_reading():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.3,
+        heating_active=True,
+    )
+
+    assert not monitor.check(
+        current_time=999999.0,
+        heating_active=True,
+    )
+
+    assert monitor.fault_latched
+    assert monitor.fault_reason == "Stale sensor reading"
