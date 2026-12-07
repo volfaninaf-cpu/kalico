@@ -222,3 +222,61 @@ class ThermalGuard:
             return False
 
         return sensor_allowed
+
+
+class ThermalSensorMonitor:
+    """Retain sensor readings for independent thermal checks.
+
+    This component is intended for offline development.
+    It does not schedule timers or directly control heater power.
+    """
+
+    def __init__(self, guard: ThermalGuard):
+        self._guard = guard
+        self._lock = threading.Lock()
+        self._temperature = float("nan")
+        self._sample_time = None
+
+    @property
+    def fault_latched(self) -> bool:
+        """Return the current latched fault state."""
+        return self._guard.fault_latched
+
+    @property
+    def fault_reason(self) -> str | None:
+        """Return the original thermal fault reason."""
+        return self._guard.fault_reason
+
+    def record_sample(
+        self,
+        *,
+        temperature: float,
+        sample_time: float,
+    ) -> None:
+        """Retain the latest sensor reading."""
+
+        with self._lock:
+            if (
+                self._sample_time is not None
+                and sample_time < self._sample_time
+            ):
+                return
+
+            self._temperature = temperature
+            self._sample_time = sample_time
+
+    def check(
+        self,
+        *,
+        current_time: float,
+        heating_active: bool,
+    ) -> bool:
+        """Evaluate the retained reading independently."""
+
+        with self._lock:
+            return self._guard.evaluate(
+                temperature=self._temperature,
+                sample_time=self._sample_time,
+                current_time=current_time,
+                heating_active=heating_active,
+            )

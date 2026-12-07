@@ -1,0 +1,183 @@
+"""Offline tests for Creator 5 sensor freshness monitoring."""
+
+from klippy.extras.creator5_thermal_guard import (
+    ThermalGuard,
+    ThermalSensorMonitor,
+)
+
+
+def make_monitor():
+    guard = ThermalGuard(
+        min_temp=0.0,
+        max_temp=350.0,
+        max_age=1.0,
+    )
+    return ThermalSensorMonitor(guard)
+
+
+def test_missing_initial_reading_blocks_heating():
+    monitor = make_monitor()
+
+    assert not monitor.check(
+        current_time=100.0,
+        heating_active=False,
+    )
+    assert not monitor.fault_latched
+
+
+def test_missing_initial_reading_during_heating_latches():
+    monitor = make_monitor()
+
+    assert not monitor.check(
+        current_time=100.0,
+        heating_active=True,
+    )
+    assert monitor.fault_latched
+
+
+def test_fresh_reading_allows_heating():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+    )
+
+    assert monitor.check(
+        current_time=100.3,
+        heating_active=False,
+    )
+    assert not monitor.fault_latched
+
+
+def test_missing_updates_during_heating_latches():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+    )
+
+    assert monitor.check(
+        current_time=100.3,
+        heating_active=True,
+    )
+
+    assert not monitor.check(
+        current_time=101.1,
+        heating_active=True,
+    )
+
+    assert monitor.fault_latched
+    assert monitor.fault_reason == "Stale sensor reading"
+
+
+def test_stale_idle_reading_does_not_latch():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+    )
+
+    assert not monitor.check(
+        current_time=105.0,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched
+
+
+def test_fresh_update_restores_idle_authorization():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+    )
+
+    assert not monitor.check(
+        current_time=105.0,
+        heating_active=False,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=105.0,
+    )
+
+    assert monitor.check(
+        current_time=105.3,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched
+
+
+def test_fresh_update_does_not_clear_latched_fault():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+    )
+
+    assert not monitor.check(
+        current_time=105.0,
+        heating_active=True,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=106.0,
+    )
+
+    assert not monitor.check(
+        current_time=106.3,
+        heating_active=False,
+    )
+
+    assert monitor.fault_latched
+
+
+def test_invalid_latest_reading_blocks_heating():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+    )
+
+    monitor.record_sample(
+        temperature=-109.28,
+        sample_time=100.3,
+    )
+
+    assert not monitor.check(
+        current_time=100.6,
+        heating_active=True,
+    )
+
+    assert monitor.fault_latched
+    assert monitor.fault_reason == "Invalid sensor temperature"
+
+
+def test_out_of_order_sample_does_not_replace_latest():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=105.0,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+    )
+
+    assert monitor.check(
+        current_time=105.3,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched
