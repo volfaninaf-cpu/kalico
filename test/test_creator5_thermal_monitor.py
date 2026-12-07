@@ -1,5 +1,7 @@
 """Offline tests for Creator 5 sensor freshness monitoring."""
 
+import pytest
+
 from klippy.extras.creator5_thermal_guard import (
     ThermalGuard,
     ThermalSensorMonitor,
@@ -181,3 +183,104 @@ def test_out_of_order_sample_does_not_replace_latest():
     )
 
     assert not monitor.fault_latched
+
+
+@pytest.mark.parametrize(
+    "sample_time",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
+def test_nonfinite_timestamp_blocks_authorization(sample_time):
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=sample_time,
+    )
+
+    assert not monitor.check(
+        current_time=100.3,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched
+
+
+@pytest.mark.parametrize(
+    "sample_time",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
+def test_valid_timestamp_recovers_after_invalid_timestamp(sample_time):
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=sample_time,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=101.0,
+    )
+
+    assert monitor.check(
+        current_time=101.3,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched
+
+
+def test_duplicate_timestamp_cannot_replace_invalid_reading():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=-109.28,
+        sample_time=100.0,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+    )
+
+    assert not monitor.check(
+        current_time=100.3,
+        heating_active=True,
+    )
+
+    assert monitor.fault_latched
+
+
+def test_duplicate_timestamp_does_not_refresh_reading():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+    )
+
+    assert not monitor.check(
+        current_time=101.1,
+        heating_active=True,
+    )
+
+    assert monitor.fault_latched
+    assert monitor.fault_reason == "Stale sensor reading"
