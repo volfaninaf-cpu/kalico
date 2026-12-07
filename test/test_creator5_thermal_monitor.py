@@ -587,3 +587,137 @@ def test_none_receipt_timestamp_invalidates_reading():
     )
 
     assert not monitor.fault_latched
+
+
+def test_clock_rollback_cannot_restore_stale_reading():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert not monitor.check(
+        current_time=101.3,
+        heating_active=False,
+    )
+
+    assert not monitor.check(
+        current_time=100.3,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched
+
+
+def test_clock_rollback_during_heating_latches():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.8,
+        heating_active=True,
+    )
+
+    assert not monitor.check(
+        current_time=100.4,
+        heating_active=True,
+    )
+
+    assert monitor.fault_latched
+
+
+def test_receipt_clock_rollback_blocks_authorization():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+        received_time=100.2,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.1,
+        received_time=100.15,
+    )
+
+    assert not monitor.check(
+        current_time=100.4,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched
+
+
+def test_check_before_receipt_blocks_authorization():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+        received_time=100.3,
+    )
+
+    assert not monitor.check(
+        current_time=100.2,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched
+
+
+def test_receipt_before_latest_check_blocks_authorization():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.6,
+        heating_active=False,
+    )
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.2,
+        received_time=100.3,
+    )
+
+    assert not monitor.check(
+        current_time=100.7,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched
+
+
+def test_equal_reference_timestamps_are_permitted():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.1,
+        heating_active=False,
+    )
+
+    assert monitor.check(
+        current_time=100.1,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched

@@ -237,6 +237,7 @@ class ThermalSensorMonitor:
         self._temperature = float("nan")
         self._sample_time = None
         self._last_valid_timestamp = None
+        self._last_reference_time = None
 
     @property
     def fault_latched(self) -> bool:
@@ -247,6 +248,27 @@ class ThermalSensorMonitor:
     def fault_reason(self) -> str | None:
         """Return the original thermal fault reason."""
         return self._guard.fault_reason
+
+    def _accept_reference_time(
+        self,
+        reference_time: float | None,
+    ) -> bool:
+        """Validate reference time while holding the monitor lock."""
+
+        if reference_time is None:
+            return False
+
+        if not math.isfinite(reference_time):
+            return False
+
+        if (
+            self._last_reference_time is not None
+            and reference_time < self._last_reference_time
+        ):
+            return False
+
+        self._last_reference_time = reference_time
+        return True
 
     def record_sample(
         self,
@@ -262,11 +284,8 @@ class ThermalSensorMonitor:
         """
 
         with self._lock:
-            # Receipt validation is mandatory.
-            # Invalid timestamps must not corrupt history.
             if (
-                received_time is None
-                or not math.isfinite(received_time)
+                not self._accept_reference_time(received_time)
                 or not math.isfinite(sample_time)
                 or sample_time > received_time
             ):
@@ -275,12 +294,9 @@ class ThermalSensorMonitor:
                 return
 
             if self._last_valid_timestamp is not None:
-                # Ignore older samples.
                 if sample_time < self._last_valid_timestamp:
                     return
 
-                # Duplicate timestamps cannot refresh
-                # the reading or conceal conflicting data.
                 if sample_time == self._last_valid_timestamp:
                     if temperature != self._temperature:
                         self._temperature = float("nan")
@@ -299,6 +315,11 @@ class ThermalSensorMonitor:
         """Evaluate the retained reading independently."""
 
         with self._lock:
+            if not self._accept_reference_time(current_time):
+                # Invalidate the retained reading without
+                # moving the reference clock backward.
+                self._sample_time = None
+
             return self._guard.evaluate(
                 temperature=self._temperature,
                 sample_time=self._sample_time,
