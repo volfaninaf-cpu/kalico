@@ -10,6 +10,18 @@ import math
 import threading
 
 
+def _is_finite_number(value: object) -> bool:
+    """Accept only finite built-in numeric values."""
+
+    if type(value) not in (int, float):
+        return False
+
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def sensor_allows_heating(
     *,
     temperature: float,
@@ -28,7 +40,7 @@ def sensor_allows_heating(
     if not sensor_fresh:
         return False
 
-    if not math.isfinite(temperature):
+    if not _is_finite_number(temperature):
         return False
 
     return True
@@ -42,7 +54,7 @@ def sensor_temperature_valid(
     """Check whether a temperature is within valid limits."""
 
     if not all(
-        math.isfinite(value) for value in (temperature, min_temp, max_temp)
+        _is_finite_number(value) for value in (temperature, min_temp, max_temp)
     ):
         return False
 
@@ -60,11 +72,9 @@ def sensor_reading_fresh(
 ) -> bool:
     """Check whether a sensor reading is recent enough."""
 
-    if sample_time is None:
-        return False
-
     if not all(
-        math.isfinite(value) for value in (sample_time, current_time, max_age)
+        _is_finite_number(value)
+        for value in (sample_time, current_time, max_age)
     ):
         return False
 
@@ -160,6 +170,10 @@ class ThermalGuard:
         """Evaluate whether sensor conditions permit heating."""
 
         with self._lock:
+            if not isinstance(heating_active, bool):
+                self._latch.trip("Invalid heating state")
+                return False
+
             valid = sensor_temperature_valid(
                 temperature,
                 self._min_temp,
@@ -255,10 +269,7 @@ class ThermalSensorMonitor:
     ) -> bool:
         """Validate reference time while holding the monitor lock."""
 
-        if reference_time is None:
-            return False
-
-        if not math.isfinite(reference_time):
+        if not _is_finite_number(reference_time):
             return False
 
         if (
@@ -284,9 +295,12 @@ class ThermalSensorMonitor:
         """
 
         with self._lock:
+            if not _is_finite_number(temperature):
+                temperature = float("nan")
+
             if (
                 not self._accept_reference_time(received_time)
-                or not math.isfinite(sample_time)
+                or not _is_finite_number(sample_time)
                 or sample_time > received_time
             ):
                 self._temperature = temperature

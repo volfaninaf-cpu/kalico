@@ -937,3 +937,121 @@ def test_large_forward_clock_jump_invalidates_stale_reading():
 
     assert monitor.fault_latched
     assert monitor.fault_reason == "Stale sensor reading"
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["sample_time", "received_time", "temperature"],
+)
+@pytest.mark.parametrize(
+    "invalid_value",
+    ["invalid", None, True, False, [], {}],
+)
+@pytest.mark.parametrize("heating_active", [False, True])
+def test_malformed_sensor_input_blocks_heating(
+    field,
+    invalid_value,
+    heating_active,
+):
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.2,
+        heating_active=heating_active,
+    )
+
+    sample = {
+        "temperature": 221.0,
+        "sample_time": 100.3,
+        "received_time": 100.4,
+    }
+    sample[field] = invalid_value
+
+    monitor.record_sample(**sample)
+
+    assert not monitor.check(
+        current_time=100.5,
+        heating_active=heating_active,
+    )
+
+    assert monitor.fault_latched is heating_active
+
+
+@pytest.mark.parametrize(
+    "invalid_time",
+    ["invalid", None, True, False, [], {}, 10**400],
+)
+@pytest.mark.parametrize("heating_active", [False, True])
+def test_malformed_evaluation_time_blocks_heating(
+    invalid_time,
+    heating_active,
+):
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.2,
+        heating_active=heating_active,
+    )
+
+    assert not monitor.check(
+        current_time=invalid_time,
+        heating_active=heating_active,
+    )
+
+    assert monitor.fault_latched is heating_active
+
+    # A valid clock alone must not restore the invalidated reading.
+    assert not monitor.check(
+        current_time=100.3,
+        heating_active=heating_active,
+    )
+
+
+@pytest.mark.parametrize(
+    "invalid_state",
+    [None, 0, 1, 0.0, 1.0, "", "false", "true", [], {}],
+)
+def test_malformed_heating_state_latches_fault(invalid_state):
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.2,
+        heating_active=False,
+    )
+
+    assert not monitor.check(
+        current_time=100.3,
+        heating_active=invalid_state,
+    )
+
+    assert monitor.fault_latched
+
+    # A fresh reading must not clear the latched fault.
+    monitor.record_sample(
+        temperature=221.0,
+        sample_time=100.4,
+        received_time=100.5,
+    )
+
+    assert not monitor.check(
+        current_time=100.6,
+        heating_active=False,
+    )
