@@ -1,5 +1,8 @@
 """Offline tests for Creator 5 sensor freshness monitoring."""
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from klippy.extras.creator5_thermal_guard import (
@@ -1054,4 +1057,320 @@ def test_malformed_heating_state_latches_fault(invalid_state):
     assert not monitor.check(
         current_time=100.6,
         heating_active=False,
+    )
+
+
+def test_concurrent_identical_sensor_updates():
+    monitor = make_monitor()
+    barrier = threading.Barrier(8, timeout=5.0)
+
+    def record(_):
+        barrier.wait()
+        monitor.record_sample(
+            temperature=220.0,
+            sample_time=100.0,
+            received_time=100.1,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        list(executor.map(record, range(8)))
+
+    assert monitor.check(
+        current_time=100.2,
+        heating_active=True,
+    )
+
+    assert not monitor.fault_latched
+
+
+def test_concurrent_sensor_updates_preserve_latest_sample():
+    monitor = make_monitor()
+    barrier = threading.Barrier(8, timeout=5.0)
+
+    def record(index):
+        barrier.wait()
+        monitor.record_sample(
+            temperature=220.0,
+            sample_time=100.0 + index * 0.1,
+            received_time=100.8,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        list(executor.map(record, range(8)))
+
+    # Only the newest sample should still be fresh.
+    assert monitor.check(
+        current_time=101.65,
+        heating_active=True,
+    )
+
+    assert not monitor.fault_latched
+
+
+def test_concurrent_conflicting_duplicates_block_heating():
+    monitor = make_monitor()
+    barrier = threading.Barrier(8, timeout=5.0)
+
+    def record(index):
+        barrier.wait()
+        monitor.record_sample(
+            temperature=220.0 + index,
+            sample_time=100.0,
+            received_time=100.1,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        list(executor.map(record, range(8)))
+
+    assert not monitor.check(
+        current_time=100.2,
+        heating_active=True,
+    )
+
+    assert monitor.fault_latched
+    assert monitor.fault_reason == "Invalid sensor temperature"
+
+
+def test_concurrent_healthy_updates_and_evaluations():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    barrier = threading.Barrier(8, timeout=5.0)
+
+    def worker(index):
+        barrier.wait()
+
+        if index % 2 == 0:
+            monitor.record_sample(
+                temperature=221.0,
+                sample_time=100.2,
+                received_time=100.3,
+            )
+            return None
+
+        return monitor.check(
+            current_time=100.3,
+            heating_active=True,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(worker, range(8)))
+
+    assert results[1::2] == [True] * 4
+    assert not monitor.fault_latched
+
+
+def test_concurrent_invalid_update_and_evaluations():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    barrier = threading.Barrier(8, timeout=5.0)
+
+    def worker(index):
+        barrier.wait()
+
+        if index == 0:
+            monitor.record_sample(
+                temperature=float("nan"),
+                sample_time=100.2,
+                received_time=100.3,
+            )
+            return None
+
+        return monitor.check(
+            current_time=100.3,
+            heating_active=True,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        list(executor.map(worker, range(8)))
+
+    assert not monitor.check(
+        current_time=100.4,
+        heating_active=True,
+    )
+
+    assert monitor.fault_latched
+    assert monitor.fault_reason == "Invalid sensor temperature"
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.5,
+        received_time=100.6,
+    )
+
+    assert not monitor.check(
+        current_time=100.7,
+        heating_active=True,
+    )
+
+    assert monitor.fault_latched
+    assert monitor.fault_reason == "Invalid sensor temperature"
+
+
+def test_concurrent_evaluations_latch_sensor_fault():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=float("nan"),
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    barrier = threading.Barrier(8, timeout=5.0)
+
+    def evaluate(_):
+        barrier.wait()
+
+        return monitor.check(
+            current_time=100.2,
+            heating_active=True,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(evaluate, range(8)))
+
+    assert results == [False] * 8
+    assert monitor.fault_latched
+    assert monitor.fault_reason == "Invalid sensor temperature"
+
+
+def test_concurrent_operations_preserve_original_fault():
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert not monitor.check(
+        current_time=102.0,
+        heating_active=True,
+    )
+
+    assert monitor.fault_latched
+    assert monitor.fault_reason == "Stale sensor reading"
+
+    barrier = threading.Barrier(8, timeout=5.0)
+
+    def worker(index):
+        barrier.wait()
+
+        if index == 0:
+            monitor.record_sample(
+                temperature=220.0,
+                sample_time=102.1,
+                received_time=102.2,
+            )
+            return None
+
+        if index == 1:
+            monitor.record_sample(
+                temperature=float("nan"),
+                sample_time=102.1,
+                received_time=102.2,
+            )
+            return None
+
+        return monitor.check(
+            current_time=102.2,
+            heating_active=True,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(worker, range(8)))
+
+    assert results[2:] == [False] * 6
+    assert monitor.fault_latched
+    assert monitor.fault_reason == "Stale sensor reading"
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=102.3,
+        received_time=102.4,
+    )
+
+    assert not monitor.check(
+        current_time=102.5,
+        heating_active=True,
+    )
+
+    assert monitor.fault_reason == "Stale sensor reading"
+
+
+@pytest.mark.parametrize("initial_fault", [False, True])
+def test_concurrent_monitor_lock_progress(initial_fault):
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    if initial_fault:
+        assert not monitor.check(
+            current_time=102.0,
+            heating_active=True,
+        )
+        assert monitor.fault_reason == "Stale sensor reading"
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=102.1,
+        received_time=102.2,
+    )
+
+    barrier = threading.Barrier(8, timeout=5.0)
+
+    def worker(index):
+        barrier.wait()
+
+        for _ in range(100):
+            if index % 4 == 0:
+                monitor.record_sample(
+                    temperature=220.0,
+                    sample_time=102.1,
+                    received_time=102.2,
+                )
+
+            elif index % 4 == 1:
+                allowed = monitor.check(
+                    current_time=102.2,
+                    heating_active=True,
+                )
+                assert allowed is not initial_fault
+
+            elif index % 4 == 2:
+                assert monitor.fault_latched is initial_fault
+
+            else:
+                expected = "Stale sensor reading" if initial_fault else None
+                assert monitor.fault_reason == expected
+
+        return True
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(worker, range(8)))
+
+    assert results == [True] * 8
+    assert monitor.fault_latched is initial_fault
+
+    assert (
+        monitor.check(
+            current_time=102.3,
+            heating_active=True,
+        )
+        is not initial_fault
     )
