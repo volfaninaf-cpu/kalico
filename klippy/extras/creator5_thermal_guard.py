@@ -129,10 +129,10 @@ class ThermalGuard:
         max_temp: float,
         max_age: float,
     ):
-        if not math.isfinite(min_temp):
+        if not _is_finite_number(min_temp):
             raise ValueError("Minimum temperature must be finite")
 
-        if not math.isfinite(max_temp):
+        if not _is_finite_number(max_temp):
             raise ValueError("Maximum temperature must be finite")
 
         if min_temp >= max_temp:
@@ -140,7 +140,7 @@ class ThermalGuard:
                 "Minimum temperature must be below maximum temperature"
             )
 
-        if not math.isfinite(max_age) or max_age <= 0.0:
+        if not _is_finite_number(max_age) or max_age <= 0.0:
             raise ValueError("Maximum sensor age must be finite and positive")
 
         self._min_temp = min_temp
@@ -223,9 +223,10 @@ class ThermalGuard:
     ) -> bool:
         """Evaluate an experimental heater target request."""
 
-        # A request to turn off a heater is always permitted.
-        # This does not clear an existing latched fault.
-        if target_temp == 0.0:
+        target_valid = _is_finite_number(target_temp)
+
+        # Only a valid numeric zero represents a heater-off request.
+        if target_valid and target_temp == 0.0:
             return True
 
         sensor_allowed = self.evaluate(
@@ -235,17 +236,53 @@ class ThermalGuard:
             heating_active=heating_active,
         )
 
-        if not math.isfinite(target_temp):
+        if not target_valid:
             return False
 
         if target_temp < 0.0:
             return False
 
-        if not sensor_temperature_valid(
-            target_temp,
-            self._min_temp,
-            self._max_temp,
-        ):
+        if not self.temperature_valid(target_temp):
+            return False
+
+        return sensor_allowed
+
+    def authorize_power(
+        self,
+        *,
+        requested_power: float,
+        max_power: float,
+        temperature: float,
+        sample_time: float | None,
+        current_time: float,
+        heating_active: bool,
+    ) -> bool:
+        """Evaluate an experimental heater power request."""
+
+        power_valid = _is_finite_number(requested_power)
+
+        # Permit a valid request to remove heater power.
+        # Never clear an existing fault.
+        if power_valid and requested_power == 0.0:
+            return True
+
+        sensor_allowed = self.evaluate(
+            temperature=temperature,
+            sample_time=sample_time,
+            current_time=current_time,
+            heating_active=heating_active,
+        )
+
+        if not power_valid:
+            return False
+
+        if not _is_finite_number(max_power):
+            return False
+
+        if not 0.0 < max_power <= 1.0:
+            return False
+
+        if not 0.0 < requested_power <= max_power:
             return False
 
         return sensor_allowed
