@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import threading
+from contextlib import contextmanager
 
 
 def _is_finite_number(value: object) -> bool:
@@ -147,7 +148,8 @@ class ThermalGuard:
         self._max_temp = max_temp
         self._max_age = max_age
         self._latch = ThermalFaultLatch()
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._calibration_depth = 0
 
     @property
     def fault_latched(self) -> bool:
@@ -212,6 +214,24 @@ class ThermalGuard:
                 fault_latched=self._latch.latched,
             )
 
+    @property
+    def calibration_active(self) -> bool:
+        """Return whether heater-off calibration is active."""
+        with self._lock:
+            return self._calibration_depth > 0
+
+    @contextmanager
+    def heater_off_calibration(self):
+        """Inhibit positive heater requests during calibration."""
+        with self._lock:
+            self._calibration_depth += 1
+
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._calibration_depth -= 1
+
     def authorize_target(
         self,
         *,
@@ -223,29 +243,32 @@ class ThermalGuard:
     ) -> bool:
         """Evaluate an experimental heater target request."""
 
-        target_valid = _is_finite_number(target_temp)
+        with self._lock:
+            target_valid = _is_finite_number(target_temp)
 
-        # Only a valid numeric zero represents a heater-off request.
-        if target_valid and target_temp == 0.0:
-            return True
+            if target_valid and target_temp == 0.0:
+                return True
 
-        sensor_allowed = self.evaluate(
-            temperature=temperature,
-            sample_time=sample_time,
-            current_time=current_time,
-            heating_active=heating_active,
-        )
+            sensor_allowed = self.evaluate(
+                temperature=temperature,
+                sample_time=sample_time,
+                current_time=current_time,
+                heating_active=heating_active,
+            )
 
-        if not target_valid:
-            return False
+            if not target_valid:
+                return False
 
-        if target_temp < 0.0:
-            return False
+            if target_temp < 0.0:
+                return False
 
-        if not self.temperature_valid(target_temp):
-            return False
+            if not self.temperature_valid(target_temp):
+                return False
 
-        return sensor_allowed
+            if self._calibration_depth != 0:
+                return False
+
+            return sensor_allowed
 
     def authorize_power(
         self,
@@ -259,33 +282,35 @@ class ThermalGuard:
     ) -> bool:
         """Evaluate an experimental heater power request."""
 
-        power_valid = _is_finite_number(requested_power)
+        with self._lock:
+            power_valid = _is_finite_number(requested_power)
 
-        # Permit a valid request to remove heater power.
-        # Never clear an existing fault.
-        if power_valid and requested_power == 0.0:
-            return True
+            if power_valid and requested_power == 0.0:
+                return True
 
-        sensor_allowed = self.evaluate(
-            temperature=temperature,
-            sample_time=sample_time,
-            current_time=current_time,
-            heating_active=heating_active,
-        )
+            sensor_allowed = self.evaluate(
+                temperature=temperature,
+                sample_time=sample_time,
+                current_time=current_time,
+                heating_active=heating_active,
+            )
 
-        if not power_valid:
-            return False
+            if not power_valid:
+                return False
 
-        if not _is_finite_number(max_power):
-            return False
+            if not _is_finite_number(max_power):
+                return False
 
-        if not 0.0 < max_power <= 1.0:
-            return False
+            if not 0.0 < max_power <= 1.0:
+                return False
 
-        if not 0.0 < requested_power <= max_power:
-            return False
+            if not 0.0 < requested_power <= max_power:
+                return False
 
-        return sensor_allowed
+            if self._calibration_depth != 0:
+                return False
+
+            return sensor_allowed
 
 
 class ThermalSensorMonitor:
