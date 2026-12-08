@@ -159,6 +159,19 @@ class ThermalGuard:
         """Return the original thermal fault reason."""
         return self._latch.reason
 
+    def temperature_valid(self, temperature: float) -> bool:
+        """Validate a temperature against configured limits."""
+        return sensor_temperature_valid(
+            temperature,
+            self._min_temp,
+            self._max_temp,
+        )
+
+    def latch_sensor_fault(self, reason: str) -> None:
+        """Latch a retained sensor fault."""
+        with self._lock:
+            self._latch.trip(reason)
+
     def evaluate(
         self,
         *,
@@ -252,6 +265,8 @@ class ThermalSensorMonitor:
         self._sample_time = None
         self._last_valid_timestamp = None
         self._last_reference_time = None
+        self._last_heating_active = None
+        self._pending_fault_reason = None
 
     @property
     def fault_latched(self) -> bool:
@@ -262,6 +277,11 @@ class ThermalSensorMonitor:
     def fault_reason(self) -> str | None:
         """Return the original thermal fault reason."""
         return self._guard.fault_reason
+
+    def _retain_fault(self, reason: str) -> None:
+        """Preserve the first pending fault under the monitor lock."""
+        if self._pending_fault_reason is None:
+            self._pending_fault_reason = reason
 
     def _accept_reference_time(
         self,
@@ -295,6 +315,9 @@ class ThermalSensorMonitor:
         """
 
         with self._lock:
+            if not self._guard.temperature_valid(temperature):
+                self._retain_fault("Invalid sensor temperature")
+
             if not _is_finite_number(temperature):
                 temperature = float("nan")
 
@@ -303,6 +326,7 @@ class ThermalSensorMonitor:
                 or not _is_finite_number(sample_time)
                 or sample_time > received_time
             ):
+                self._retain_fault("Stale sensor reading")
                 self._temperature = temperature
                 self._sample_time = None
                 return
@@ -313,6 +337,7 @@ class ThermalSensorMonitor:
 
                 if sample_time == self._last_valid_timestamp:
                     if temperature != self._temperature:
+                        self._retain_fault("Invalid sensor temperature")
                         self._temperature = float("nan")
                     return
 
@@ -330,13 +355,23 @@ class ThermalSensorMonitor:
 
         with self._lock:
             if not self._accept_reference_time(current_time):
-                # Invalidate the retained reading without
-                # moving the reference clock backward.
                 self._sample_time = None
 
-            return self._guard.evaluate(
+            if self._pending_fault_reason is not None:
+                if self._last_heating_active is True or heating_active is True:
+                    self._guard.latch_sensor_fault(self._pending_fault_reason)
+
+            allowed = self._guard.evaluate(
                 temperature=self._temperature,
                 sample_time=self._sample_time,
                 current_time=current_time,
                 heating_active=heating_active,
             )
+
+            if isinstance(heating_active, bool):
+                if not heating_active and allowed:
+                    self._pending_fault_reason = None
+
+                self._last_heating_active = heating_active
+
+            return allowed

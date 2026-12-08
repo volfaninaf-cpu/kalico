@@ -1374,3 +1374,301 @@ def test_concurrent_monitor_lock_progress(initial_fault):
         )
         is not initial_fault
     )
+
+
+@pytest.mark.parametrize(
+    "invalid_temperature",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        -1.0,
+        351.0,
+        None,
+        "invalid",
+        True,
+    ],
+)
+def test_transient_temperature_fault_during_heating(
+    invalid_temperature,
+):
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.2,
+        heating_active=True,
+    )
+
+    monitor.record_sample(
+        temperature=invalid_temperature,
+        sample_time=100.3,
+        received_time=100.4,
+    )
+
+    # A healthy reading arrives before the next evaluation.
+    monitor.record_sample(
+        temperature=221.0,
+        sample_time=100.5,
+        received_time=100.6,
+    )
+
+    assert not monitor.check(
+        current_time=100.7,
+        heating_active=True,
+    )
+
+    assert monitor.fault_latched
+    assert monitor.fault_reason == "Invalid sensor temperature"
+
+
+@pytest.mark.parametrize(
+    "invalid_temperature",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        -1.0,
+        351.0,
+        None,
+        "invalid",
+        True,
+    ],
+)
+def test_transient_temperature_fault_idle_recovery(
+    invalid_temperature,
+):
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=25.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.2,
+        heating_active=False,
+    )
+
+    monitor.record_sample(
+        temperature=invalid_temperature,
+        sample_time=100.3,
+        received_time=100.4,
+    )
+
+    monitor.record_sample(
+        temperature=26.0,
+        sample_time=100.5,
+        received_time=100.6,
+    )
+
+    assert monitor.check(
+        current_time=100.7,
+        heating_active=False,
+    )
+
+    assert not monitor.fault_latched
+
+
+@pytest.mark.parametrize(
+    "field, invalid_value",
+    [
+        ("sample_time", float("nan")),
+        ("sample_time", float("inf")),
+        ("sample_time", None),
+        ("sample_time", 105.0),
+        ("received_time", float("nan")),
+        ("received_time", float("inf")),
+        ("received_time", None),
+        ("received_time", 99.0),
+    ],
+)
+@pytest.mark.parametrize("heating_active", [False, True])
+def test_transient_timestamp_fault(
+    field,
+    invalid_value,
+    heating_active,
+):
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.2,
+        heating_active=heating_active,
+    )
+
+    sample = {
+        "temperature": 220.0,
+        "sample_time": 100.3,
+        "received_time": 100.4,
+    }
+
+    sample[field] = invalid_value
+    monitor.record_sample(**sample)
+
+    # A healthy reading arrives before evaluation.
+    monitor.record_sample(
+        temperature=221.0,
+        sample_time=100.5,
+        received_time=100.6,
+    )
+
+    allowed = monitor.check(
+        current_time=100.7,
+        heating_active=heating_active,
+    )
+
+    assert allowed is not heating_active
+    assert monitor.fault_latched is heating_active
+
+    if heating_active:
+        assert monitor.fault_reason == "Stale sensor reading"
+
+
+@pytest.mark.parametrize("heating_active", [False, True])
+def test_transient_conflicting_duplicate_fault(heating_active):
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.2,
+        heating_active=heating_active,
+    )
+
+    monitor.record_sample(
+        temperature=225.0,
+        sample_time=100.0,
+        received_time=100.3,
+    )
+
+    monitor.record_sample(
+        temperature=221.0,
+        sample_time=100.4,
+        received_time=100.5,
+    )
+
+    assert (
+        monitor.check(
+            current_time=100.6,
+            heating_active=heating_active,
+        )
+        is not heating_active
+    )
+
+    assert monitor.fault_latched is heating_active
+
+    if heating_active:
+        assert monitor.fault_reason == "Invalid sensor temperature"
+
+
+@pytest.mark.parametrize("heating_active", [False, True])
+def test_transient_invalid_out_of_order_reading(heating_active):
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    assert monitor.check(
+        current_time=100.2,
+        heating_active=heating_active,
+    )
+
+    monitor.record_sample(
+        temperature=float("nan"),
+        sample_time=99.9,
+        received_time=100.3,
+    )
+
+    monitor.record_sample(
+        temperature=221.0,
+        sample_time=100.4,
+        received_time=100.5,
+    )
+
+    assert (
+        monitor.check(
+            current_time=100.6,
+            heating_active=heating_active,
+        )
+        is not heating_active
+    )
+
+    assert monitor.fault_latched is heating_active
+
+    if heating_active:
+        assert monitor.fault_reason == "Invalid sensor temperature"
+
+
+@pytest.mark.parametrize(
+    "previous_state, next_state",
+    [
+        (True, True),
+        (True, False),
+        (False, True),
+        (False, False),
+        (None, True),
+    ],
+)
+def test_transient_fault_across_heating_state_transition(
+    previous_state,
+    next_state,
+):
+    monitor = make_monitor()
+
+    monitor.record_sample(
+        temperature=220.0,
+        sample_time=100.0,
+        received_time=100.1,
+    )
+
+    if previous_state is not None:
+        assert monitor.check(
+            current_time=100.2,
+            heating_active=previous_state,
+        )
+
+    monitor.record_sample(
+        temperature=float("nan"),
+        sample_time=100.3,
+        received_time=100.4,
+    )
+
+    monitor.record_sample(
+        temperature=221.0,
+        sample_time=100.5,
+        received_time=100.6,
+    )
+
+    expected_fault = previous_state is True or next_state is True
+
+    assert (
+        monitor.check(
+            current_time=100.7,
+            heating_active=next_state,
+        )
+        is not expected_fault
+    )
+
+    assert monitor.fault_latched is expected_fault
+
+    if expected_fault:
+        assert monitor.fault_reason == "Invalid sensor temperature"
